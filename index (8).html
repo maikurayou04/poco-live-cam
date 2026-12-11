@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>POCO Live Cam 60fps</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body, html {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    video {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+      z-index: 1;
+    }
+    /* 初期モード選択・接続パネル */
+    #setup-panel {
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 10, 14, 0.95);
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      gap: 16px;
+    }
+    #setup-panel.hidden { display: none; }
+    .panel-title {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .input-group {
+      width: 100%;
+      max-width: 320px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .input-group label {
+      font-size: 12px;
+      color: #aaa;
+    }
+    .input-group input, .input-group select {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid #333;
+      background: #1c1c24;
+      color: #fff;
+      font-size: 15px;
+    }
+    .mode-btn {
+      width: 100%;
+      max-width: 320px;
+      padding: 14px;
+      border-radius: 12px;
+      border: none;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-cam { background: #ff3b30; color: #fff; }
+    .btn-view { background: #0a84ff; color: #fff; }
+
+    /* 上部ステータスバー */
+    .top-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      padding: 16px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.7), transparent);
+      z-index: 10;
+    }
+    .badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(6px);
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #666;
+    }
+    .dot.live {
+      background: #30d158;
+      box-shadow: 0 0 8px #30d158;
+    }
+    .dot.rec {
+      background: #ff3b30;
+      box-shadow: 0 0 8px #ff3b30;
+      animation: blink 1s infinite;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+
+    /* 下部操作バー */
+    .bottom-bar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 20px 24px 36px;
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      background: linear-gradient(to top, rgba(0,0,0,0.8), transparent);
+      z-index: 10;
+    }
+    .circle-btn {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(6px);
+      color: #fff;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .circle-btn:active { transform: scale(0.92); }
+    .rec-btn {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 4px solid #fff;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .rec-inner {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: #ff3b30;
+      transition: all 0.2s;
+    }
+    .rec-btn.recording .rec-inner {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+    }
+    .toast {
+      position: fixed;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.8);
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 13px;
+      z-index: 25;
+      opacity: 0;
+      transition: opacity 0.25s;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+  <video id="video-player" autoplay playsinline muted></video>
+  <canvas id="photo-canvas" style="display:none;"></canvas>
+  <div id="toast" class="toast">保存しました</div>
+
+  <!-- モード選択画面 -->
+  <div id="setup-panel">
+    <div class="panel-title">POCO Live Cam</div>
+    <div class="input-group">
+      <label>ルームID（カメラ側とサイト側で同じ文字にする）</label>
+      <input id="room-id" type="text" value="poco-cam-01" placeholder="例: poco-cam-01">
+    </div>
+    <div class="input-group">
+      <label>画質・フレームレート設定（60fps安定は720p推奨）</label>
+      <select id="quality-select">
+        <option value="720" selected>1280×720 / 60fps（安定・低遅延）</option>
+        <option value="1080">1920×1080 / 60fps（高画質）</option>
+      </select>
+    </div>
+    <button id="start-cam-btn" class="mode-btn btn-cam">📷 カメラとして送信する（スマホ）</button>
+    <button id="start-view-btn" class="mode-btn btn-view">🖥️ サイトで見る・撮影する（視聴側）</button>
+  </div>
+
+  <!-- 上部ステータス -->
+  <div class="top-bar">
+    <div class="badge">
+      <span id="status-dot" class="dot"></span>
+      <span id="status-label">待機中</span>
+    </div>
+    <div id="fps-label" class="badge">0 fps</div>
+  </div>
+
+  <!-- 下部コントロール -->
+  <div class="bottom-bar">
+    <button id="photo-btn" class="circle-btn" title="写真を保存">📸</button>
+    <button id="record-btn" class="rec-btn" title="動画を録画">
+      <div class="rec-inner"></div>
+    </button>
+    <button id="switch-btn" class="circle-btn" title="カメラ切替 / 再接続">🔄</button>
+  </div>
+
+  <script>
+    const video = document.getElementById('video-player');
+    const canvas = document.getElementById('photo-canvas');
+    const setupPanel = document.getElementById('setup-panel');
+    const roomInput = document.getElementById('room-id');
+    const qualitySelect = document.getElementById('quality-select');
+    const statusDot = document.getElementById('status-dot');
+    const statusLabel = document.getElementById('status-label');
+    const fpsLabel = document.getElementById('fps-label');
+    const photoBtn = document.getElementById('photo-btn');
+    const recordBtn = document.getElementById('record-btn');
+    const switchBtn = document.getElementById('switch-btn');
+    const toast = document.getElementById('toast');
+
+    let peer = null;
+    let currentStream = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let isRecording = false;
+    let useFront = false;
+    let mode = null; // 'cam' or 'view'
+
+    function showToast(text) {
+      toast.textContent = text;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    // 実測FPS計測ループ
+    let frameCount = 0;
+    let lastFpsTime = performance.now();
+    function trackFps() {
+      if (video.readyState >= 2 && !video.paused) {
+        frameCount++;
+      }
+      const now = performance.now();
+      if (now - lastFpsTime >= 1000) {
+        const currentFps = Math.round((frameCount * 1000) / (now - lastFpsTime));
+        fpsLabel.textContent = `${currentFps} fps`;
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+      if ('requestVideoFrameCallback' in video) {
+        video.requestVideoFrameCallback(trackFps);
+      } else {
+        requestAnimationFrame(trackFps);
+      }
+    }
+    if ('requestVideoFrameCallback' in video) {
+      video.requestVideoFrameCallback(trackFps);
+    } else {
+      requestAnimationFrame(trackFps);
+    }
+
+    // カメラ起動（60fps固定狙い）
+    async function initCameraStream() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+      }
+      const is1080 = qualitySelect.value === '1080';
+      const constraints = {
+        audio: false,
+        video: {
+          facingMode: useFront ? 'user' : 'environment',
+          width: { ideal: is1080 ? 1920 : 1280 },
+          height: { ideal: is1080 ? 1080 : 720 },
+          frameRate: { ideal: 60, min: 30 }
+        }
+      };
+      currentStream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = currentStream;
+      video.style.transform = useFront ? 'scaleX(-1)' : 'none';
+    }
+
+    // 1. カメラ送信モード開始
+    document.getElementById('start-cam-btn').addEventListener('click', async () => {
+      mode = 'cam';
+      const roomId = roomInput.value.trim() || 'poco-cam-01';
+      setupPanel.classList.add('hidden');
+      statusLabel.textContent = 'カメラ起動中...';
+
+      try {
+        await initCameraStream();
+        if ('wakeLock' in navigator) {
+          try { await navigator.wakeLock.request('screen'); } catch (e) {}
+        }
+
+        peer = new Peer(roomId);
+        peer.on('open', () => {
+          statusDot.classList.add('live');
+          statusLabel.textContent = `送信待機: ${roomId}`;
+        });
+        // 視聴サイト側から接続が来たら映像を送信
+        peer.on('call', (call) => {
+          call.answer(currentStream);
+          statusLabel.textContent = `LIVE送信中: ${roomId}`;
+          showToast('視聴サイトが接続しました');
+        });
+        peer.on('error', (err) => {
+          statusLabel.textContent = 'ID重複/接続エラー';
+          showToast('別のルームIDを試してください');
+        });
+      } catch (e) {
+        statusLabel.textContent = 'カメラ権限エラー';
+        showToast('カメラの許可を確認してください');
+      }
+    });
+
+    // 2. サイト視聴モード開始
+    document.getElementById('start-view-btn').addEventListener('click', () => {
+      mode = 'view';
+      const targetRoomId = roomInput.value.trim() || 'poco-cam-01';
+      setupPanel.classList.add('hidden');
+      statusLabel.textContent = 'カメラへ接続中...';
+
+      peer = new Peer();
+      peer.on('open', () => {
+        connectToCamera(targetRoomId);
+      });
+    });
+
+    function connectToCamera(targetRoomId) {
+      // ダミーの空ストリームを渡して受信専用で発信
+      const emptyCanvas = document.createElement('canvas');
+      const dummyStream = emptyCanvas.captureStream(1);
+      const call = peer.call(targetRoomId, dummyStream);
+
+      call.on('stream', (remoteStream) => {
+        currentStream = remoteStream;
+        video.srcObject = remoteStream;
+        statusDot.classList.add('live');
+        statusLabel.textContent = `視聴中: ${targetRoomId}`;
+        showToast('映像を受信しました');
+      });
+      call.on('close', () => {
+        statusDot.classList.remove('live');
+        statusLabel.textContent = '切断されました';
+      });
+    }
+
+    // 📸 写真撮影機能（現在の映像フレームをJPG保存）
+    photoBtn.addEventListener('click', () => {
+      if (!video.videoWidth) {
+        showToast('映像がありません');
+        return;
+      }
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      canvas.toBlob((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `poco_photo_${Date.now()}.jpg`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('📸 写真を保存しました');
+      }, 'image/jpeg', 0.95);
+    });
+
+    // 🎥 動画録画機能（MediaRecorderでストリームを直接録画・保存）
+    recordBtn.addEventListener('click', () => {
+      if (!currentStream) {
+        showToast('録画できる映像がありません');
+        return;
+      }
+
+      if (!isRecording) {
+        recordedChunks = [];
+        const mimeType = MediaRecorder.isTypeSupported('video/mp4')
+          ? 'video/mp4'
+          : (MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm');
+
+        try {
+          mediaRecorder = new MediaRecorder(currentStream, {
+            mimeType,
+            videoBitsPerSecond: 6000000 // 6Mbpsで60fpsを綺麗に保存
+          });
+        } catch (e) {
+          mediaRecorder = new MediaRecorder(currentStream);
+        }
+
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = () => {
+          const ext = mediaRecorder.mimeType.includes('mp4') ? 'mp4' : 'webm';
+          const blob = new Blob(recordedChunks, { type: mediaRecorder.mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `poco_video_${Date.now()}.${ext}`;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('🎥 動画を保存しました');
+        };
+
+        mediaRecorder.start(500);
+        isRecording = true;
+        recordBtn.classList.add('recording');
+        statusDot.className = 'dot rec';
+        showToast('録画を開始しました');
+      } else {
+        mediaRecorder.stop();
+        isRecording = false;
+        recordBtn.classList.remove('recording');
+        statusDot.className = 'dot live';
+      }
+    });
+
+    // 🔄 カメラ切り替え（送信側）または再接続（視聴側）
+    switchBtn.addEventListener('click', async () => {
+      if (mode === 'cam') {
+        useFront = !useFront;
+        await initCameraStream();
+        showToast('カメラを切り替えました');
+      } else if (mode === 'view') {
+        const targetRoomId = roomInput.value.trim() || 'poco-cam-01';
+        connectToCamera(targetRoomId);
+        showToast('再接続しています...');
+      }
+    });
+  </script>
+</body>
+</html>
