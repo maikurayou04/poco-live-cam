@@ -29,6 +29,9 @@ jobs:
           mkdir -p app/src/main/res/layout
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets
+          mkdir -p app/src/main/assets
+          cp index.html app/src/main/assets/index.html
+
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -280,7 +283,8 @@ jobs:
                       }
                   }
 
-                  webView.loadUrl("https://hrt-box.vercel.app")
+                webView.loadUrl("file:///android_asset/index.html")
+
               }
 
               private fun startCameraService() {
